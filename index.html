@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>π WiFi雷达 — 用普通路由器感知生命体征</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #020c18;
+      color: #e0f7fa;
+      font-family: 'SF Mono', 'Consolas', monospace;
+      overflow: hidden;
+      height: 100vh;
+    }
+    #main-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+
+    /* HUD */
+    #hud { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+
+    /* Header */
+    #header {
+      position: absolute; top: 16px; left: 20px; right: 20px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    #brand { display: flex; flex-direction: column; }
+    #brand-title {
+      font-size: 22px; font-weight: 700;
+      background: linear-gradient(90deg, #00e5ff, #7c4dff);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    #brand-sub { font-size: 11px; color: #546e7a; letter-spacing: 2px; margin-top: 2px; }
+
+    #status-bar { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #00e676; animation: pulse 1.5s infinite; }
+    .status-label { font-size: 12px; color: #00e676; letter-spacing: 1px; }
+    @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.4;} }
+
+    #scenario-select {
+      background: rgba(0,229,255,0.08); border: 1px solid rgba(0,229,255,0.3);
+      color: #00e5ff; font-size: 12px; padding: 4px 10px; border-radius: 6px;
+      outline: none; cursor: pointer;
+    }
+    #scenario-select option { background: #0d1b2a; }
+
+    /* Vitals panel */
+    #vitals-panel {
+      position: absolute; top: 80px; right: 20px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .vital-card {
+      background: rgba(2, 20, 38, 0.85);
+      border: 1px solid rgba(0,229,255,0.2);
+      border-radius: 12px; padding: 14px 18px;
+      width: 200px;
+      backdrop-filter: blur(8px);
+    }
+    .vital-label { font-size: 10px; color: #546e7a; letter-spacing: 2px; text-transform: uppercase; }
+    .vital-value { font-size: 36px; font-weight: 700; margin: 4px 0; }
+    .vital-unit { font-size: 12px; color: #546e7a; }
+    .vital-bar { height: 3px; border-radius: 2px; margin-top: 8px; background: rgba(255,255,255,0.1); }
+    .vital-bar-fill { height: 100%; border-radius: 2px; transition: width 0.5s; }
+    #breath-value { color: #00e5ff; }
+    #heart-value { color: #ff4081; }
+    #presence-value { color: #69f0ae; font-size: 16px; margin: 6px 0; }
+
+    /* CSI waveform */
+    #csi-panel {
+      position: absolute; bottom: 80px; left: 20px;
+      background: rgba(2,20,38,0.85); border: 1px solid rgba(0,229,255,0.2);
+      border-radius: 12px; padding: 14px; width: 320px;
+      backdrop-filter: blur(8px);
+    }
+    #csi-label { font-size: 10px; color: #546e7a; letter-spacing: 2px; margin-bottom: 8px; }
+    #csi-canvas { width: 100%; height: 80px; }
+
+    /* Room grid */
+    #room-panel {
+      position: absolute; bottom: 80px; right: 20px;
+      background: rgba(2,20,38,0.85); border: 1px solid rgba(0,229,255,0.2);
+      border-radius: 12px; padding: 14px; width: 200px;
+      backdrop-filter: blur(8px);
+    }
+    #room-label { font-size: 10px; color: #546e7a; letter-spacing: 2px; margin-bottom: 8px; }
+    #room-canvas { width: 100%; height: 150px; border: 1px solid rgba(0,229,255,0.1); border-radius: 6px; }
+
+    /* Scenario description */
+    #scenario-desc {
+      position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: rgba(2,20,38,0.9); border: 1px solid rgba(0,229,255,0.2);
+      border-radius: 20px; padding: 8px 20px;
+      font-size: 13px; color: #b0bec5; white-space: nowrap;
+    }
+    #scenario-title { color: #00e5ff; font-weight: 600; margin-right: 8px; }
+
+    /* Tech badge */
+    #tech-info {
+      position: absolute; top: 80px; left: 20px;
+      font-size: 11px; color: #37474f;
+      line-height: 1.8;
+    }
+    .tech-tag {
+      display: inline-block; background: rgba(0,229,255,0.08);
+      border: 1px solid rgba(0,229,255,0.2); border-radius: 4px;
+      padding: 2px 6px; margin: 2px; font-size: 10px; color: #546e7a;
+    }
+
+    /* Link */
+    #source-link {
+      position: absolute; top: 80px; left: 20px;
+      font-size: 11px; color: #37474f;
+    }
+    #source-link a { color: #455a64; text-decoration: none; }
+    #source-link a:hover { color: #00e5ff; }
+
+    .glow { text-shadow: 0 0 10px currentColor; }
+  </style>
+</head>
+<body>
+<canvas id="main-canvas"></canvas>
+
+<div id="hud">
+  <div id="header">
+    <div id="brand">
+      <div id="brand-title">π WiFi 雷达 · 生命感知系统</div>
+      <div id="brand-sub">基于 CSI 信道状态信息 · 无摄像头 · 无穿戴</div>
+    </div>
+    <div id="status-bar">
+      <div class="status-dot"></div>
+      <div class="status-label">LIVE DEMO</div>
+      <select id="scenario-select" onchange="setScenario(this.value)">
+        <option value="breathing">呼吸监测</option>
+        <option value="multi">多人检测</option>
+        <option value="fall">跌倒预警</option>
+        <option value="sleep">睡眠监测</option>
+        <option value="intrusion">入侵检测</option>
+        <option value="empty">空房间</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Vitals -->
+  <div id="vitals-panel">
+    <div class="vital-card">
+      <div class="vital-label">🫁 呼吸频率</div>
+      <div class="vital-value" id="breath-value">--</div>
+      <div class="vital-unit">次/分钟</div>
+      <div class="vital-bar"><div class="vital-bar-fill" id="breath-bar" style="width:0%;background:#00e5ff"></div></div>
+    </div>
+    <div class="vital-card">
+      <div class="vital-label">💓 心率</div>
+      <div class="vital-value" id="heart-value">--</div>
+      <div class="vital-unit">BPM</div>
+      <div class="vital-bar"><div class="vital-bar-fill" id="heart-bar" style="width:0%;background:#ff4081"></div></div>
+    </div>
+    <div class="vital-card">
+      <div class="vital-label">👤 在场人数</div>
+      <div class="vital-value" id="presence-value">--</div>
+      <div class="vital-unit">人 · 置信度 <span id="conf-value">--</span>%</div>
+    </div>
+  </div>
+
+  <!-- CSI波形 -->
+  <div id="csi-panel">
+    <div id="csi-label">📡 CSI 信道状态波形（模拟）</div>
+    <canvas id="csi-canvas" width="290" height="80"></canvas>
+  </div>
+
+  <!-- 房间热力图 -->
+  <div id="room-panel">
+    <div id="room-label">🏠 空间占位热力图</div>
+    <canvas id="room-canvas" width="172" height="150"></canvas>
+  </div>
+
+  <!-- 技术标签 -->
+  <div id="source-link">
+    <div style="margin-bottom:6px">
+      <span class="tech-tag">CSI 相位提取</span>
+      <span class="tech-tag">0.1-2Hz 带通滤波</span>
+      <span class="tech-tag">ESP32-S3 $9</span>
+    </div>
+    <div>
+      <span class="tech-tag">SNN 实时学习</span>
+      <span class="tech-tag">30s 自适应校准</span>
+      <span class="tech-tag">MIT License</span>
+    </div>
+    <div style="margin-top:6px">
+      <a href="https://github.com/ruvnet/RuView" target="_blank">🔗 ruvnet/RuView</a>
+      <span style="color:#263238"> · 69K ⭐</span>
+    </div>
+  </div>
+
+  <!-- 场景说明 -->
+  <div id="scenario-desc">
+    <span id="scenario-title">呼吸监测</span>
+    <span id="scenario-text">正在感知卧室内的呼吸节律…</span>
+  </div>
+</div>
+
+<script>
+// ===== Canvas Setup =====
+const canvas = document.getElementById('main-canvas');
+const ctx = canvas.getContext('2d');
+const csiCanvas = document.getElementById('csi-canvas');
+const csiCtx = csiCanvas.getContext('2d');
+const roomCanvas = document.getElementById('room-canvas');
+const roomCtx = roomCanvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ===== State =====
+let t = 0;
+let scenario = 'breathing';
+const scenarios = {
+  breathing: { title: '呼吸监测', text: '正在感知卧室内的呼吸节律，精确至 ±0.5 次/分钟', people: 1, breathRate: 16, heartRate: 68, conf: 97 },
+  multi: { title: '多人检测', text: '客厅检测到 3 人，正在追踪运动轨迹', people: 3, breathRate: null, heartRate: null, conf: 91 },
+  fall: { title: '跌倒预警', text: '⚠️ 检测到异常加速度事件，已触发跌倒预警', people: 1, breathRate: 22, heartRate: 104, conf: 88, alert: true },
+  sleep: { title: '睡眠监测', text: '深度睡眠阶段 · 呼吸平稳 · 无翻身事件', people: 1, breathRate: 12, heartRate: 56, conf: 99 },
+  intrusion: { title: '入侵检测', text: '🚨 异常入侵 · 非授权运动 · 触发报警', people: 1, breathRate: null, heartRate: null, conf: 94, alert: true },
+  empty: { title: '空房间', text: '已确认无人在场 · 低功耗守候模式', people: 0, breathRate: null, heartRate: null, conf: 100 },
+};
+
+function setScenario(s) {
+  scenario = s;
+  const sc = scenarios[s];
+  document.getElementById('scenario-title').textContent = sc.title;
+  document.getElementById('scenario-text').textContent = sc.text;
+}
+
+// ===== CSI Waveform =====
+const csiHistory = new Array(290).fill(0);
+function updateCSI() {
+  const sc = scenarios[scenario];
+  // Breathing component
+  let breathComp = sc.breathRate ? Math.sin(t * sc.breathRate / 60 * 2 * Math.PI * 0.05) * 20 : 0;
+  // Heart component
+  let heartComp = sc.heartRate ? Math.sin(t * sc.heartRate / 60 * 2 * Math.PI * 0.05) * 6 : 0;
+  // Noise
+  let noise = (Math.random() - 0.5) * 8;
+  // Motion (multi/fall)
+  let motion = 0;
+  if (sc.people > 1) motion = Math.sin(t * 0.3) * 15;
+  if (sc.alert && scenario === 'fall' && ((t % 200) < 10)) motion = (Math.random() - 0.5) * 60;
+
+  csiHistory.push(breathComp + heartComp + noise + motion);
+  csiHistory.shift();
+
+  csiCtx.clearRect(0, 0, 290, 80);
+
+  // Background grid
+  csiCtx.strokeStyle = 'rgba(0,229,255,0.05)';
+  csiCtx.lineWidth = 1;
+  for (let y = 0; y <= 80; y += 20) {
+    csiCtx.beginPath(); csiCtx.moveTo(0, y); csiCtx.lineTo(290, y); csiCtx.stroke();
+  }
+
+  // Waveform
+  const grad = csiCtx.createLinearGradient(0, 0, 290, 0);
+  grad.addColorStop(0, 'rgba(0,229,255,0.1)');
+  grad.addColorStop(1, 'rgba(0,229,255,1)');
+  csiCtx.strokeStyle = grad;
+  csiCtx.lineWidth = 1.5;
+  csiCtx.beginPath();
+  csiHistory.forEach((v, i) => {
+    const x = i;
+    const y = 40 + v;
+    if (i === 0) csiCtx.moveTo(x, y);
+    else csiCtx.lineTo(x, y);
+  });
+  csiCtx.stroke();
+}
+
+// ===== Room Heatmap =====
+function drawRoomHeatmap() {
+  const sc = scenarios[scenario];
+  roomCtx.clearRect(0, 0, 172, 150);
+
+  // Room outline
+  roomCtx.strokeStyle = 'rgba(0,229,255,0.3)';
+  roomCtx.lineWidth = 1;
+  roomCtx.strokeRect(4, 4, 164, 142);
+
+  // WiFi signal rings from router (top-left)
+  for (let r = 0; r < 5; r++) {
+    const alpha = 0.04 + Math.sin(t * 0.05 + r) * 0.02;
+    roomCtx.strokeStyle = `rgba(0,229,255,${alpha})`;
+    roomCtx.lineWidth = 1;
+    roomCtx.beginPath();
+    roomCtx.arc(0, 0, 50 + r * 30, 0, Math.PI / 2);
+    roomCtx.stroke();
+  }
+
+  // People heatspots
+  if (sc.people > 0) {
+    const positions = [
+      [86, 90], [50, 60], [130, 110]
+    ].slice(0, sc.people);
+
+    positions.forEach(([bx, by], i) => {
+      // Add slight wobble
+      const ox = Math.sin(t * 0.03 + i * 2.1) * (sc.people > 1 ? 5 : 3);
+      const oy = Math.cos(t * 0.025 + i * 1.7) * (sc.people > 1 ? 5 : 3);
+      const px = bx + ox, py = by + oy;
+
+      // Heatmap glow
+      const color = sc.alert ? '255,64,129' : '0,229,255';
+      const pulseR = 25 + Math.sin(t * 0.08) * 5;
+      const radGrad = roomCtx.createRadialGradient(px, py, 0, px, py, pulseR);
+      radGrad.addColorStop(0, `rgba(${color},0.4)`);
+      radGrad.addColorStop(0.5, `rgba(${color},0.15)`);
+      radGrad.addColorStop(1, `rgba(${color},0)`);
+      roomCtx.fillStyle = radGrad;
+      roomCtx.beginPath();
+      roomCtx.arc(px, py, pulseR, 0, Math.PI * 2);
+      roomCtx.fill();
+
+      // Center dot
+      roomCtx.fillStyle = `rgba(${color},0.9)`;
+      roomCtx.beginPath();
+      roomCtx.arc(px, py, 3, 0, Math.PI * 2);
+      roomCtx.fill();
+    });
+  }
+
+  // Router icon
+  roomCtx.fillStyle = '#7c4dff';
+  roomCtx.beginPath();
+  roomCtx.arc(8, 8, 4, 0, Math.PI * 2);
+  roomCtx.fill();
+  roomCtx.fillStyle = 'rgba(124,77,255,0.2)';
+  roomCtx.font = '9px monospace';
+  roomCtx.fillStyle = '#546e7a';
+  roomCtx.fillText('WiFi', 0, 22);
+}
+
+// ===== Main Scene =====
+function drawMainScene() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background gradient
+  const bg = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W, H));
+  bg.addColorStop(0, '#021426');
+  bg.addColorStop(1, '#010810');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  const sc = scenarios[scenario];
+  const cx = W / 2 - 80, cy = H / 2;
+
+  // === WiFi ripple rings ===
+  const ringCount = 6;
+  for (let r = 0; r < ringCount; r++) {
+    const phase = (t * 0.008 + r / ringCount) % 1;
+    const radius = phase * Math.min(W, H) * 0.45;
+    const alpha = (1 - phase) * 0.12;
+    ctx.strokeStyle = `rgba(0,229,255,${alpha})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // === People silhouettes ===
+  const people = sc.people;
+  if (people > 0) {
+    const positions = [
+      [cx, cy],
+      [cx - 120, cy - 60],
+      [cx + 100, cy + 40]
+    ].slice(0, people);
+
+    positions.forEach(([px, py], i) => {
+      // Breathing oscillation
+      const breathAmp = sc.breathRate ? Math.sin(t * sc.breathRate / 60 * 2 * Math.PI * 0.016) * 3 : 0;
+      const drawY = py + breathAmp;
+
+      // Presence halo
+      const alertColor = sc.alert ? '255, 64, 129' : '0, 229, 255';
+      const haloR = 60 + breathAmp * 2;
+      const haloGrad = ctx.createRadialGradient(px, drawY, 0, px, drawY, haloR);
+      haloGrad.addColorStop(0, `rgba(${alertColor}, 0.15)`);
+      haloGrad.addColorStop(1, `rgba(${alertColor}, 0)`);
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(px, drawY, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stick figure
+      ctx.strokeStyle = sc.alert ? 'rgba(255,100,150,0.8)' : 'rgba(100,220,255,0.8)';
+      ctx.lineWidth = 2;
+
+      // Head
+      ctx.beginPath();
+      ctx.arc(px, drawY - 55, 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Body
+      ctx.beginPath();
+      ctx.moveTo(px, drawY - 43);
+      ctx.lineTo(px, drawY + 10);
+      ctx.stroke();
+
+      // Arms
+      const armSwing = sc.people > 1 ? Math.sin(t * 0.05 + i) * 15 : 0;
+      ctx.beginPath();
+      ctx.moveTo(px, drawY - 30);
+      ctx.lineTo(px - 25 + armSwing, drawY - 10);
+      ctx.moveTo(px, drawY - 30);
+      ctx.lineTo(px + 25 - armSwing, drawY - 10);
+      ctx.stroke();
+
+      // Legs
+      const legSwing = sc.people > 1 ? Math.sin(t * 0.06 + i + 1) * 10 : 0;
+      ctx.beginPath();
+      ctx.moveTo(px, drawY + 10);
+      ctx.lineTo(px - 15 + legSwing, drawY + 45);
+      ctx.moveTo(px, drawY + 10);
+      ctx.lineTo(px + 15 - legSwing, drawY + 45);
+      ctx.stroke();
+
+      // Vital sign indicators
+      if (sc.breathRate && people === 1) {
+        // Breathing wave around body
+        for (let wi = 0; wi < 3; wi++) {
+          const wPhase = (t * 0.02 + wi * 0.33) % 1;
+          const wR = 20 + wPhase * 40;
+          const wA = (1 - wPhase) * 0.4;
+          ctx.strokeStyle = `rgba(0,200,255,${wA})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(px, drawY - 20, wR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    });
+  }
+
+  // === Scanning beam ===
+  const beamAngle = t * 0.02;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(beamAngle);
+  const beamGrad = ctx.createLinearGradient(0, 0, 200, 0);
+  beamGrad.addColorStop(0, 'rgba(0,229,255,0.3)');
+  beamGrad.addColorStop(1, 'rgba(0,229,255,0)');
+  ctx.fillStyle = beamGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 200, -0.15, 0.15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // === Grid dots ===
+  ctx.fillStyle = 'rgba(0,229,255,0.06)';
+  for (let gx = 0; gx < W; gx += 40) {
+    for (let gy = 0; gy < H; gy += 40) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // === Alert flash ===
+  if (sc.alert && Math.sin(t * 0.15) > 0.7) {
+    ctx.fillStyle = 'rgba(255,50,80,0.05)';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ===== Update HUD =====
+function updateHUD() {
+  const sc = scenarios[scenario];
+
+  // Breathing
+  if (sc.breathRate !== null) {
+    const noise = (Math.random() - 0.5) * 0.4;
+    const bpm = (sc.breathRate + noise).toFixed(1);
+    document.getElementById('breath-value').textContent = bpm;
+    document.getElementById('breath-bar').style.width = `${(sc.breathRate / 30) * 100}%`;
+  } else {
+    document.getElementById('breath-value').textContent = '--';
+    document.getElementById('breath-bar').style.width = '0%';
+  }
+
+  // Heart rate
+  if (sc.heartRate !== null) {
+    const noise = Math.floor((Math.random() - 0.5) * 2);
+    document.getElementById('heart-value').textContent = sc.heartRate + noise;
+    document.getElementById('heart-bar').style.width = `${((sc.heartRate) / 150) * 100}%`;
+  } else {
+    document.getElementById('heart-value').textContent = '--';
+    document.getElementById('heart-bar').style.width = '0%';
+  }
+
+  // Presence
+  document.getElementById('presence-value').textContent = sc.people;
+  document.getElementById('conf-value').textContent = sc.conf;
+}
+
+// ===== Animation Loop =====
+let hudUpdateCounter = 0;
+function animate() {
+  t++;
+  drawMainScene();
+  updateCSI();
+  drawRoomHeatmap();
+
+  hudUpdateCounter++;
+  if (hudUpdateCounter % 30 === 0) updateHUD();
+
+  requestAnimationFrame(animate);
+}
+
+// Init
+setScenario('breathing');
+animate();
+</script>
+</body>
+</html>
